@@ -1,11 +1,17 @@
 name: Deploy to bit-habit server
 
-# On every push to main, tell the bit-habit server to `git pull` so the
-# k3s-hosted site (llm-app-lab.bit-habit.com) serves the latest docs/.
-# Runs alongside pages.yml (which publishes the same docs/ to GitHub Pages).
+# On course-site changes, tell the bit-habit server to `git pull` so the
+# k3s-hosted course site serves the latest docs/.
+# The separate portfolio/ Pages site is deployed by pages.yml.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'portfolio/**'
+      - '.github/workflows/pages.yml'
+      - '.github/workflows/deploy-server.yml'
+      - 'README.md'
+      - 'Projects/Module_04_rag/README.md'
   workflow_dispatch:
 
 # Never let two deploys overlap; a newer push cancels an in-flight one.

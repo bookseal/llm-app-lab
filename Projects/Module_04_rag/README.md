@@ -6,7 +6,7 @@
 > Every retrieval choice was picked by **measurement, not vibes**: a 45-config overnight grid
 > search, a blind holdout set, and a token budget treated as a first-class metric.
 
-**Live demo:** press ▶ Run it live on the [course page](https://llm-app-lab.bit-habit.com/04B-rag.html) ·
+**Portfolio:** [FAA RAG case study](https://bookseal.github.io/llm-app-lab/) ·
 **Results:** [experiments/leaderboard.md](experiments/leaderboard.md) · [experiments/prompt_leaderboard.md](experiments/prompt_leaderboard.md)
 
 ---
@@ -138,5 +138,4 @@ python backend/app.py                    # Flask API — then `npm run dev` in f
 streamlit run streamlit_app.py
 ```
 
-Or skip setup: the [course page](https://llm-app-lab.bit-habit.com/04B-rag.html) boots the
-Streamlit app on demand (k3s scale-to-zero) and embeds it in the page.
+The portfolio is a static case study. The app source remains here for local inspection and execution.
