@@ -1,0 +1,7 @@
+streamlit>=1.58,<2
+python-dotenv>=1.0
+sentence-transformers>=3.0
+rank_bm25>=0.2
+anthropic>=0.40
+openai>=1.60
+graphviz>=0.20

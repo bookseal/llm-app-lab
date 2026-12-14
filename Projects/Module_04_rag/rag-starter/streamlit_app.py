@@ -11,10 +11,8 @@ module-level side effects (load_index, Anthropic(), Flask). Once the output
 session extracts the prompt to backend/prompts.py, replace the constant below
 with:  from prompts import SYSTEM_PROMPT
 """
-import json
 import pickle
 import re
-from datetime import datetime
 from pathlib import Path
 
 import streamlit as st
@@ -23,7 +21,10 @@ from dotenv import load_dotenv
 import llm
 from indexer import (
     CHAMPION_K,
+    CHAMPION_CHUNKER,
     CHAMPION_METHOD,
+    DEFAULT_MODEL,
+    build_index,
     embed,
     load_index,
     load_index_embed_model,
@@ -38,11 +39,6 @@ load_dotenv(Path(__file__).parent / ".env")  # ANTHROPIC_API_KEY (shared class k
 MODEL = llm.MODEL
 MAX_TOKENS = 1024
 AVATARS = {"user": "🧑", "assistant": "🛩️"}
-
-# Append-only record of every live chat turn (tokens/cost per attempt) so we can
-# compare prompt/retrieval tweaks empirically. Lands in the repo's shared
-# experiments stream dir (already .gitignore'd) next to prompt_runs.jsonl etc.
-ATTEMPTS_LOG = Path(__file__).resolve().parent.parent / "experiments" / "chat_attempts.jsonl"
 
 # Pricing lives with the provider registry (llm.PROVIDERS) — the same model id can
 # be billed differently depending on who serves it, so price follows the provider.
@@ -98,13 +94,17 @@ def get_index():
 
 
 def available_models() -> list[str]:
-    """Embed models we have a prebuilt index for on disk (index.<model>.pkl).
+    """Embed models with an index on disk, or a lighter fallback to build.
 
     Lets the sidebar offer a live model switch: each model needs its own index
-    (its vectors), so we build one file per model and pick between them.
+    (its vectors), so we build one file per model and pick between them. The
+    deployment checkout intentionally excludes generated index pickles; when no
+    index is present, it uses tracked FAA Markdown and MiniLM to fit the free
+    Community Cloud memory tier. An existing champion index remains selectable.
     """
-    return sorted(p.stem.split(".", 1)[1] for p in
-                  Path(__file__).parent.glob("index.*.pkl"))
+    models = sorted(p.stem.split(".", 1)[1] for p in
+                    Path(__file__).parent.glob("index.*.pkl"))
+    return models or [DEFAULT_MODEL]
 
 
 @st.cache_resource
@@ -114,8 +114,17 @@ def get_index_for(model: str):
     Query with the SAME model the vectors were built with (A1). A dimension probe
     fails loud on mismatch. BM25 only when the champion method needs it.
     """
-    with (Path(__file__).parent / f"index.{model}.pkl").open("rb") as f:
-        index = pickle.load(f)
+    index_path = Path(__file__).parent / f"index.{model}.pkl"
+    if index_path.exists():
+        with index_path.open("rb") as f:
+            index = pickle.load(f)
+    elif model == DEFAULT_MODEL:
+        # Generated pickles and metadata are deliberately not committed. On a
+        # clean cloud checkout, build a smaller deployment index in memory from
+        # tracked Markdown. This may slow the first launch during model download.
+        index = build_index(CHAMPION_CHUNKER, DEFAULT_MODEL)
+    else:
+        raise FileNotFoundError(f"No prebuilt index for embedding model {model!r}.")
     probe_dim = len(embed(["dimension probe"], model, is_query=True)[0])
     if probe_dim != len(index[0]["embedding"]):
         raise RuntimeError(
@@ -128,41 +137,21 @@ def get_index_for(model: str):
 
 @st.cache_resource
 def get_client():
-    return llm.get_client()
+    key_env = llm.CONFIG["key_env"]
+    secret_key = None
+    if key_env:
+        try:
+            secret_key = st.secrets.get(key_env)
+        except Exception:
+            # Local runs may not have a secrets.toml; llm.get_client() then
+            # falls back to the usual environment variable / .env lookup.
+            pass
+    return llm.get_client(api_key=secret_key)
 
 
 def _cost_usd(model: str, tin: int, tout: int) -> float:
     pin, pout = llm.price_for(model)
     return tin / 1e6 * pin + tout / 1e6 * pout
-
-
-def log_attempt(question: str, meta: dict, found: list[str]) -> None:
-    """Append one JSON line per completed chat turn for offline token analysis.
-
-    Called ONLY from the `if prompt:` block after a fresh answer streams, so it's
-    one line per real question — not once per Streamlit rerun. Failure to log must
-    never break the chat, so any I/O error is swallowed (best-effort telemetry).
-    Read back later with: pandas.read_json(ATTEMPTS_LOG, lines=True).
-    """
-    tin, tout = meta["tokens_in"], meta["tokens_out"]
-    row = {
-        "kind": "chat_attempt",
-        "ts": datetime.now().isoformat(timespec="seconds"),
-        "question": question,
-        "tokens": {"in": tin, "out": tout},
-        "total": tin + tout,
-        "cost_usd": round(meta["cost_usd"], 6),
-        "method": meta["method"],
-        "k": meta["k"],
-        "model": meta["model"],
-        "found": found,
-    }
-    try:
-        ATTEMPTS_LOG.parent.mkdir(parents=True, exist_ok=True)
-        with ATTEMPTS_LOG.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    except OSError:
-        pass  # telemetry is best-effort; never let logging break the answer
 
 
 def _citation_label(hit: dict) -> str:
@@ -227,16 +216,15 @@ def _is_followup(text: str) -> bool:
 _SECTION_RE = re.compile(r"§\s?\d+\.\d+(?:\([a-z0-9]+\))*")
 
 
-def _cornell_url(section: str | None) -> str | None:
-    """Authoritative full-text URL for a § on Cornell LII, e.g. §91.151(a)(1) →
-    https://www.law.cornell.edu/cfr/text/14/91.151. None if there's no section number."""
+def _ecfr_url(section: str | None) -> str | None:
+    """Current eCFR URL for comparing a section with the indexed 2025 edition."""
     m = re.search(r"\d+\.\d+", section or "")
-    return f"https://www.law.cornell.edu/cfr/text/14/{m.group(0)}" if m else None
+    return f"https://www.ecfr.gov/current/title-14/section-{m.group(0)}" if m else None
 
 
 def _colorize(text: str) -> str:
     """Tint § references terracotta (Streamlit's SAFE :orange colorizer — no raw HTML on
-    model output). The verifiable Cornell LII link lives next to each source card, not
+    model output). The current eCFR comparison link lives next to each source card, not
     inline, so the answer stays readable while citations stay authoritative.
     """
     return _SECTION_RE.sub(lambda m: f":orange[{m.group(0)}]", text)
@@ -442,9 +430,9 @@ def _source_card(c: dict, query: str | None) -> None:
         # Our retrieved passage, with the question's content words highlighted so you
         # see why it matched, plus a separate authoritative link for verification.
         st.markdown(_highlight(c["text"], query))
-        url = _cornell_url(c.get("section"))
+        url = _ecfr_url(c.get("section"))
         if url:
-            st.markdown(f"↗ [Verify on Cornell LII — full official text of {c['label']}]({url})")
+            st.markdown(f"↗ [Compare with current eCFR — {c['label']}]({url})")
 
 
 def render_answer(text: str, citations: list[dict], query: str | None) -> None:
@@ -719,6 +707,17 @@ st.markdown(
 
 st.title("🛩️ FAA RAG Chat")
 st.caption("Answers grounded in cited 14 CFR sources.")
+st.info(
+    "**자료 기준:** 14 CFR Title 14, 2025년 1월 1일 개정판. "
+    "[GovInfo 원문 Vol. 1 (Parts 1–59)]"
+    "(https://www.govinfo.gov/content/pkg/CFR-2025-title14-vol1/xhtml/CFR-2025-title14-vol1.html) · "
+    "[Vol. 2 (Parts 60–109)]"
+    "(https://www.govinfo.gov/content/pkg/CFR-2025-title14-vol2/xhtml/CFR-2025-title14-vol2.html).\n\n"
+    "교육용 RAG 데모입니다. 자료가 현재 법규와 다르거나 일부 조항을 포함하지 않을 수 있습니다. "
+    "법률 해석·비행 운항 판단에 사용하지 말고, 실제 판단에는 "
+    "[최신 eCFR](https://www.ecfr.gov/current/title-14)과 관련 공지를 확인하세요."
+)
+st.caption("Displayed provider cost is an estimate from this app's rate table, not a bill; verify the active provider's current pricing.")
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -734,7 +733,8 @@ with st.sidebar:
     embed_model = st.selectbox(
         "🔤 Embedding model", _models, index=_models.index(_default), key="embed_pick",
         help="Which prebuilt index to query. Switch to compare retrieval quality "
-             "on the same question — the champion is bge.")
+             "on the same question. Clean deployments build the lighter MiniLM "
+             "index when no generated index is present; BGE is the local champion.")
     index, bm25 = get_index_for(embed_model)
     st.caption(f"{len(index):,} chunks · {len(index[0]['embedding'])}-dim · "
                f"{CHAMPION_METHOD} · K{CHAMPION_K}")
@@ -767,6 +767,7 @@ for m in st.session_state.messages:
                           m.get("process"), graph=m.get("graph"), query=m.get("query"))
 
 prompt = st.chat_input("Ask a question about 14 CFR…")
+MAX_QUESTION_CHARS = 1200
 
 # Empty-state examples (D5): one click beats typing. Gone once a chat starts.
 if not st.session_state.messages:
@@ -778,6 +779,10 @@ if not st.session_state.messages:
 # Record a new question, then rerun so it renders through the replay loop above —
 # never live. That removes the live/replay double-render that broke consecutive
 # turns. The answer is generated below whenever the last turn is an unanswered user.
+if prompt and len(prompt) > MAX_QUESTION_CHARS:
+    st.warning(f"Please keep questions under {MAX_QUESTION_CHARS:,} characters.")
+    prompt = None
+
 if prompt:
     st.session_state.messages.append({"role": "user", "text": prompt})
     st.rerun()
@@ -829,4 +834,3 @@ if st.session_state.messages and st.session_state.messages[-1]["role"] == "user"
     st.session_state.messages.append(
         {"role": "assistant", "compare": {"single-shot": res_ss, "agentic": res_ag},
          "query": search_query})
-    log_attempt(q, res_ss["meta"], [])

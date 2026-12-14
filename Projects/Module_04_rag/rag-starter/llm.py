@@ -321,9 +321,13 @@ class _OpenAIShim:
         self.messages = _Messages(self._client, default_model)
 
 
-def get_client():
-    """The active provider's client, Anthropic-shaped either way."""
-    key = os.environ.get(CONFIG["key_env"]) if CONFIG["key_env"] else None
+def get_client(api_key=None):
+    """The active provider's client, Anthropic-shaped either way.
+
+    Streamlit deployments may pass a key read from ``st.secrets``. Other callers
+    keep using the environment variable / local .env path by default.
+    """
+    key = api_key or (os.environ.get(CONFIG["key_env"]) if CONFIG["key_env"] else None)
     if CONFIG["key_env"] and not key:
         raise SystemExit(
             f"LLM_PROVIDER={PROVIDER} needs {CONFIG['key_env']} in your environment "
