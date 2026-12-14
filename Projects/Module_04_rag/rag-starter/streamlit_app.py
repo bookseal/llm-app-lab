@@ -13,10 +13,23 @@ with:  from prompts import SYSTEM_PROMPT
 """
 import pickle
 import re
+import os
 from pathlib import Path
 
 import streamlit as st
 from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).parent / ".env")
+
+# Community Cloud stores values in st.secrets rather than process environment.
+# Set provider/model before importing llm, since llm reads them at import time.
+for _setting_name in ("LLM_PROVIDER", "LLM_MODEL"):
+    try:
+        _setting_value = st.secrets.get(_setting_name)
+    except Exception:
+        _setting_value = None  # no local secrets.toml is fine
+    if _setting_value:
+        os.environ[_setting_name] = str(_setting_value)
 
 import llm
 from indexer import (
@@ -30,8 +43,6 @@ from indexer import (
     load_index_embed_model,
 )
 from harness.retrieval import build_bm25, format_context, retrieve, select_context
-
-load_dotenv(Path(__file__).parent / ".env")  # ANTHROPIC_API_KEY (shared class key)
 
 # Model + pricing now come from llm.py, so $LLM_PROVIDER swaps the generation
 # backend (anthropic / deepseek / glm / gemini / groq / openrouter / ollama)

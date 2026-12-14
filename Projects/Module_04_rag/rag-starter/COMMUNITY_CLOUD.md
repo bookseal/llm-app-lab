@@ -10,9 +10,21 @@ dependency file beside a nested entrypoint, so this app has its own
 - Keep the GitHub repository private unless you intentionally want the whole
   repository's source visible. Community Cloud checks out the repository root,
   even when the entrypoint is nested.
-- Add `ANTHROPIC_API_KEY` only in the app's Community Cloud Secrets setting if
-  you choose the default Anthropic provider. Never add it to GitHub, this file,
-  or the container image. A free app host does not make LLM inference free.
+- For OpenRouter, set these root-level keys in Community Cloud Secrets. This
+  selects a currently free tool-calling model that the app's agentic path needs:
+
+  ```toml
+  LLM_PROVIDER = "openrouter"
+  LLM_MODEL = "openai/gpt-oss-20b:free"
+  OPENROUTER_API_KEY = "paste-your-key-here"
+  ```
+
+  OpenRouter currently lists this model at $0 and documents tool calling, but
+  availability and quotas can change. Free variants currently have a 20 RPM / 50
+  requests-per-day limit (failed attempts also count); check the current
+  [free model catalog](https://openrouter.ai/collections/free-models/) before use.
+  Never add the key to GitHub, this file, or the container image. A free app host
+  does not make LLM inference free; paid model IDs can still incur usage charges.
 - This clean checkout does not contain generated index pickles. On first launch,
   the app builds a MiniLM index in memory from the tracked FAA Markdown and
   downloads `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` from
@@ -24,10 +36,9 @@ dependency file beside a nested entrypoint, so this app has its own
   Community Cloud's approximate 2.7 GB limit. No generated index or chat log is
   written by this app path. A clean cloud run uses MiniLM; the local prebuilt
   BGE champion remains selectable when its ignored index exists.
-- Community Cloud Secrets are read through `st.secrets`; the Streamlit adapter
-  passes the configured provider key in memory to the existing LLM client. For
-  the default provider, the secret name is `ANTHROPIC_API_KEY`. The key is not
-  written to a file or logged.
+- Community Cloud Secrets are read through `st.secrets`; provider and model are
+  loaded before the LLM adapter initializes, and the API key is passed in memory
+  to the client. The key is not written to a file or logged.
 - Before making the app public, configure provider-side usage limits and review
   the rate-limit and spend-control plan. The app's agentic path can make several
   model requests for one visitor question. The app rejects questions longer
