@@ -22,10 +22,23 @@
 |---|---|
 | 🎓 **The course** | **<https://llm-app-lab.bit-habit.com/>** — concept notes, animated diagrams, per-module quizzes |
 | 🖥️ **Run a real app in the browser** | Press **▶ Run it live** on a project page — a real app boots and answers, embedded in the page: [data-analyst agent](https://llm-app-lab.bit-habit.com/05D-agent.html) · [job-post extractor](https://llm-app-lab.bit-habit.com/03B-extractor.html) |
+| ✈️ **Try the FAA RAG demo** | [Open the interactive 14 CFR Q&A app](https://llm-app-lab-pmhzmjxvpnrd8oefty7kz6.streamlit.app/) — ask a question, compare single-shot and agentic retrieval, and follow the cited sources |
 | ⚙️ **How that works** | [launcher.html](https://llm-app-lab.bit-habit.com/launcher.html) — a static page that spins up Kubernetes pods on demand |
 | 🧾 **The receipts** | [auto-generated change log](https://llm-app-lab.bit-habit.com/history.html) straight from `git log` |
 
 🧱 Stack: **Flask · React + Vite · Anthropic SDK (`claude-sonnet-4-6`)** · **Mermaid + anime.js** for the visuals · **k3s (Kubernetes) + Traefik + cert-manager** for hosting and on-demand app instances.
+
+### FAA RAG demo deployment
+
+The interactive demo runs separately from the course site on **Streamlit Community Cloud**. To try it, open the live app above. It uses the prebuilt 2025 edition of 14 CFR and is an educational demo, not current legal or flight guidance. Check the current eCFR before relying on a regulation.
+
+To deploy your own copy, connect this GitHub repository to Streamlit Community Cloud and choose:
+
+- **Branch:** `deploy/module04-rag-community-cloud`
+- **Main file path:** `Projects/Module_04_rag/rag-starter/streamlit_app.py`
+- **Secrets:** set `LLM_PROVIDER = "openrouter"`, `LLM_MODEL = "openrouter/free"`, and `OPENROUTER_API_KEY` in the app's Streamlit Secrets editor. Keep the key out of Git and commit history.
+
+The app reads its provider and model from Streamlit Secrets. Pushing a new commit to the selected branch triggers a redeploy. The app and course site have separate hosting and deployment settings.
 
 ---
 
