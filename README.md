@@ -18,11 +18,16 @@
 
 ## See it live
 
+### ✈️ FAA RAG demo
+
+**<https://llm-app-lab.streamlit.app/>**
+
+Ask about 14 CFR, compare single-shot and agentic retrieval, and follow the cited regulations.
+
 | | |
 |---|---|
 | 🎓 **The course** | **<https://llm-app-lab.bit-habit.com/>** — concept notes, animated diagrams, per-module quizzes |
 | 🖥️ **Run a real app in the browser** | Press **▶ Run it live** on a project page — a real app boots and answers, embedded in the page: [data-analyst agent](https://llm-app-lab.bit-habit.com/05D-agent.html) · [job-post extractor](https://llm-app-lab.bit-habit.com/03B-extractor.html) |
-| ✈️ **Try the FAA RAG demo** | **<https://llm-app-lab-pmhzmjxvpnrd8oefty7kz6.streamlit.app/>** — ask a 14 CFR question, compare single-shot and agentic retrieval, and open the cited regulations |
 | ⚙️ **How that works** | [launcher.html](https://llm-app-lab.bit-habit.com/launcher.html) — a static page that spins up Kubernetes pods on demand |
 | 🧾 **The receipts** | [auto-generated change log](https://llm-app-lab.bit-habit.com/history.html) straight from `git log` |
 
@@ -30,7 +35,7 @@
 
 ### FAA RAG demo deployment
 
-**Live app:** <https://llm-app-lab-pmhzmjxvpnrd8oefty7kz6.streamlit.app/>
+**Live app:** <https://llm-app-lab.streamlit.app/>
 
 This interactive app is hosted on **Streamlit Community Cloud**, separately from the course site and the Flask/React starter UI. It retrieves passages from the FAA corpus, then shows a single-shot answer beside an agentic answer that can search again to fill gaps. Both responses include regulation citations and links to official sources.
 
