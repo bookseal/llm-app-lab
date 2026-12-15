@@ -22,7 +22,7 @@
 |---|---|
 | 🎓 **The course** | **<https://llm-app-lab.bit-habit.com/>** — concept notes, animated diagrams, per-module quizzes |
 | 🖥️ **Run a real app in the browser** | Press **▶ Run it live** on a project page — a real app boots and answers, embedded in the page: [data-analyst agent](https://llm-app-lab.bit-habit.com/05D-agent.html) · [job-post extractor](https://llm-app-lab.bit-habit.com/03B-extractor.html) |
-| ✈️ **Try the FAA RAG demo** | [Open the interactive 14 CFR Q&A app](https://llm-app-lab-pmhzmjxvpnrd8oefty7kz6.streamlit.app/) — ask a question, compare single-shot and agentic retrieval, and follow the cited sources |
+| ✈️ **Try the FAA RAG demo** | **<https://llm-app-lab-pmhzmjxvpnrd8oefty7kz6.streamlit.app/>** — ask a 14 CFR question, compare single-shot and agentic retrieval, and open the cited regulations |
 | ⚙️ **How that works** | [launcher.html](https://llm-app-lab.bit-habit.com/launcher.html) — a static page that spins up Kubernetes pods on demand |
 | 🧾 **The receipts** | [auto-generated change log](https://llm-app-lab.bit-habit.com/history.html) straight from `git log` |
 
@@ -30,15 +30,28 @@
 
 ### FAA RAG demo deployment
 
-The interactive demo runs separately from the course site on **Streamlit Community Cloud**. To try it, open the live app above. It uses the prebuilt 2025 edition of 14 CFR and is an educational demo, not current legal or flight guidance. Check the current eCFR before relying on a regulation.
+**Live app:** <https://llm-app-lab-pmhzmjxvpnrd8oefty7kz6.streamlit.app/>
 
-To deploy your own copy, connect this GitHub repository to Streamlit Community Cloud and choose:
+This interactive app is hosted on **Streamlit Community Cloud**, separately from the course site and the Flask/React starter UI. It retrieves passages from the FAA corpus, then shows a single-shot answer beside an agentic answer that can search again to fill gaps. Both responses include regulation citations and links to official sources.
 
-- **Branch:** `deploy/module04-rag-community-cloud`
-- **Main file path:** `Projects/Module_04_rag/rag-starter/streamlit_app.py`
-- **Secrets:** set `LLM_PROVIDER = "openrouter"`, `LLM_MODEL = "openrouter/free"`, and `OPENROUTER_API_KEY` in the app's Streamlit Secrets editor. Keep the key out of Git and commit history.
+The indexed corpus is the **2025 edition of 14 CFR**, not a live or continuously updated legal database. Treat the app as an educational RAG demo, not current legal or flight guidance. For current rules, check [eCFR Title 14](https://www.ecfr.gov/current/title-14) and relevant FAA notices.
 
-The app reads its provider and model from Streamlit Secrets. Pushing a new commit to the selected branch triggers a redeploy. The app and course site have separate hosting and deployment settings.
+The deployed app uses this repository and entrypoint:
+
+- **GitHub branch:** `main`
+- **Streamlit entrypoint:** `Projects/Module_04_rag/rag-starter/streamlit_app.py`
+- **Host:** Streamlit Community Cloud
+
+Its Streamlit Secrets currently select OpenRouter and the `openrouter/free` router:
+
+```toml
+LLM_PROVIDER = "openrouter"
+LLM_MODEL = "openrouter/free"
+```
+
+Add `OPENROUTER_API_KEY` directly in Streamlit Secrets. Never put the actual key in this README, Git, a container image, or logs. The free router chooses a suitable free model for each request, so the model and response quality can vary. A user question runs both answer modes, and the agentic mode may make several requests. Free API quotas are shared across visitors because they use the same app key.
+
+To deploy a copy, select the repository, `main`, and the entrypoint path above in Streamlit Community Cloud, then add the three settings in **App settings → Secrets**. Pushing commits to `main` updates this Streamlit app. Changes to the app files can also trigger this repository's separate bit-habit server workflow. The course site and Streamlit app have different hosting settings.
 
 ---
 
@@ -190,7 +203,7 @@ break. They're the evidence behind the concept notes.
 | **[Module_02_chat-app](Projects/Module_02_chat-app/)** | Minimal Claude chat over `/api/chat` | Stateless single-turn — and the gaps to production |
 | **[Module_03_extractor/starter](Projects/Module_03_extractor/starter/)** | Single-turn structured extraction template | Forced tool call **+ Pydantic validation** as a safety layer |
 | **[Module_03_extractor/webapp](Projects/Module_03_extractor/webapp/)** ⭐ | Messy job post → structured fields + auto follow-up email | Forced `tool_use` **vs.** free-text generation |
-| **[Module_04_rag](Projects/Module_04_rag/)** | Contest entry: §-cited answers over ~1,297 pages of 14 CFR (FAA) — **graded 9/10, top of class** | §-boundary chunking · 45-config eval harness · token budgeting |
+| **[Module_04_rag](Projects/Module_04_rag/)** | FAA regulation RAG with two UIs: the original Flask/React starter and a public Streamlit demo | §-boundary retrieval · single-shot vs. agentic search · cited source links · 45-config evaluation |
 | **[Module_04_embedding-similarity](Projects/Module_04_embedding-similarity/)** | Two phrases → cosine similarity (local, no API) | What embeddings *measure* (cross-lingual) |
 | **[Module_05B_finetune](Projects/Module_05B_finetune/)** | Route support tickets to 6 teams, three ways | Zero-shot → few-shot → **distilled classifier** (F1 compared) |
 | **[Module_05C_data-agent](Projects/Module_05C_data-agent/)** | Ask a SQLite DB in English; it writes read-only SQL | The ~20-line **agent loop** + read-only-by-construction safety |
@@ -245,9 +258,13 @@ python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt  # then follow that project's README
 ```
 
-The API key comes from one shared `.env` (`ANTHROPIC_API_KEY`). React-frontend projects
-(`Module_02_chat-app`, `Module_04_rag`) run the backend and `npm run dev` in two terminals —
-see their READMEs. Or skip setup entirely and press **▶ Run it live** on the project's page.
+Most API-backed projects use a local `.env`; check each project's README for the exact
+provider and key name. The Module 4 RAG project has two interfaces. The original Flask/React
+starter has its own backend and frontend setup in the project README. The Streamlit UI can
+run directly from `Projects/Module_04_rag/rag-starter/streamlit_app.py`; it builds a MiniLM
+index from the tracked FAA markdown on first launch and needs an LLM provider key. For the
+hosted version, the provider, model, and key live in Streamlit Community Cloud Secrets. See
+[the live demo and deployment details above](#faa-rag-demo-deployment).
 
 ---
 
