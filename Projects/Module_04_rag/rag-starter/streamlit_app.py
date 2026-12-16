@@ -14,6 +14,8 @@ with:  from prompts import SYSTEM_PROMPT
 import pickle
 import re
 import os
+import time
+from html import escape
 from pathlib import Path
 
 import streamlit as st
@@ -163,6 +165,17 @@ def get_client():
 def _cost_usd(model: str, tin: int, tout: int) -> float:
     pin, pout = llm.price_for(model)
     return tin / 1e6 * pin + tout / 1e6 * pout
+
+
+def _empty_answer_fallback_model() -> str | None:
+    """One free OpenRouter router retry is available only for an empty answer."""
+    if llm.PROVIDER == "openrouter":
+        return "openrouter/free"
+    return None
+
+
+def _response_text(resp) -> str:
+    return "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
 
 
 def _citation_label(hit: dict) -> str:
@@ -334,7 +347,8 @@ def stream_answer(question, hits, placeholder, history):
 # search_cfr as many times as it needs (capped) so a multi-part question — whose
 # parts live in different Parts (airspace ops in Part 91, designations in Part 71)
 # — can be recovered by a second/third search the single-shot path can't issue.
-_MAX_TURNS, _MAX_SEARCHES = 6, 3
+_MAX_SEARCHES = 3
+_MAX_TURNS = _MAX_SEARCHES + 1  # one request per search, then one forced final answer
 SEARCH_TOOL = {
     "name": "search_cfr",
     "description": (
@@ -354,17 +368,16 @@ AGENTIC_SYSTEM = SYSTEM_PROMPT + (
     "the search results only, citing [n].")
 
 # Shown live in the agentic column so viewers can see WHAT the loop does while it runs.
-AGENTIC_LOOP_SRC = '''for _turn in range(MAX_TURNS):              # a few rounds
-    resp = claude.create(tools=[search_cfr], messages=msgs)
-    if resp.stop_reason != "tool_use":         # model is satisfied → final answer
+AGENTIC_LOOP_SRC = '''for _turn in range(MAX_SEARCHES + 1):
+    can_search = searches < MAX_SEARCHES
+    tools = [search_cfr] if can_search else None
+    resp = claude.create(tools=tools, messages=msgs)
+    if resp.stop_reason != "tool_use":         # final turn has no tools
         return resp.text
-    for call in resp.tool_calls:               # the model asked to search
-        if searches < BUDGET:                  # BUDGET = 3
-            hits = select_context(retrieve(call.query))
-            registry += hits; searches += 1    # remember for [n] citations
-        else:
-            hits = "budget reached — answer now"
-        msgs += tool_result(hits)              # feed results back, loop again'''
+    for call in resp.tool_calls:
+        hits = select_context(retrieve(call.query))
+        registry += hits; searches += 1         # remember for [n] citations
+        msgs += tool_result(hits)                # next round, or forced final answer'''
 
 
 def agentic_answer(question, index, embed_model, bm25, step):
@@ -376,10 +389,28 @@ def agentic_answer(question, index, embed_model, bm25, step):
     client = get_client()
     messages = [{"role": "user", "content": question}]
     registry, tin, tout, searches = [], 0, 0, 0
+    llm_seconds = 0.0
+    models, providers, finish_reasons = [], [], []
     for _turn in range(_MAX_TURNS):
-        step(f"🧠 round {_turn + 1}: asking the model what to search next…")
-        resp = client.messages.create(model=MODEL, max_tokens=900, system=AGENTIC_SYSTEM,
-                                       tools=[SEARCH_TOOL], messages=messages)
+        can_search = searches < _MAX_SEARCHES
+        step(f"🧠 round {_turn + 1}: " +
+             ("asking the model what to search next…" if can_search else
+              "search budget reached; asking for the final answer…"))
+        started = time.perf_counter()
+        system = AGENTIC_SYSTEM
+        if not can_search:
+            system += ("\n\nThe search budget is exhausted and no search tool is available. "
+                       "Write the final answer now using the passages already returned. "
+                       "Cite each supported claim with its [n] passage marker.")
+        resp = client.messages.create(
+            model=MODEL, max_tokens=900, system=system,
+            tools=[SEARCH_TOOL] if can_search else None, messages=messages)
+        llm_seconds += time.perf_counter() - started
+        models.append(resp.model)
+        if getattr(resp, "provider", None):
+            providers.append(resp.provider)
+        if getattr(resp, "finish_reason", None) or resp.stop_reason:
+            finish_reasons.append(getattr(resp, "finish_reason", None) or resp.stop_reason)
         tin += resp.usage.input_tokens
         tout += resp.usage.output_tokens
         if resp.stop_reason != "tool_use":
@@ -410,7 +441,27 @@ def agentic_answer(question, index, embed_model, bm25, step):
         messages.append({"role": "user", "content": results})
     else:
         text = ""  # ran out of turns without a final answer
-    meta = {"model": MODEL, "tokens_in": tin, "tokens_out": tout,
+    fallback_used = False
+    if not text.strip() and (fallback_model := _empty_answer_fallback_model()):
+        step(f"↻ empty answer; retrying once via **{fallback_model}**…")
+        started = time.perf_counter()
+        retry = client.messages.create(model=fallback_model, max_tokens=900,
+                                       system=AGENTIC_SYSTEM, messages=messages)
+        llm_seconds += time.perf_counter() - started
+        models.append(retry.model)
+        if getattr(retry, "provider", None):
+            providers.append(retry.provider)
+        finish_reasons.append(getattr(retry, "finish_reason", None) or retry.stop_reason)
+        tin += retry.usage.input_tokens
+        tout += retry.usage.output_tokens
+        text = _response_text(retry)
+        fallback_used = True
+    meta = {"model": ", ".join(dict.fromkeys(models)) or MODEL,
+            "provider": ", ".join(dict.fromkeys(providers)),
+            "finish_reason": ", ".join(dict.fromkeys(finish_reasons)),
+            "llm_seconds": llm_seconds, "calls": len(models),
+            "fallback_used": fallback_used,
+            "tokens_in": tin, "tokens_out": tout,
             "cost_usd": _cost_usd(MODEL, tin, tout),
             "method": f"agentic · {searches} searches", "k": CHAMPION_K,
             "searches": searches}
@@ -465,6 +516,16 @@ def render_answer(text: str, citations: list[dict], query: str | None) -> None:
             _source_card(c, query)
 
 
+def render_raw_answer(text: str, meta: dict | None = None) -> None:
+    """Expose the provider's user-visible body exactly as received."""
+    with st.expander("📄 모델 원문 (사용자에게 반환된 본문)"):
+        if text.strip():
+            st.code(text, language="markdown")
+        else:
+            reason = (meta or {}).get("finish_reason") or "종료 사유 미제공"
+            st.info(f"모델이 표시 가능한 본문을 반환하지 않았습니다. 종료 사유: {reason}")
+
+
 def render_footer(meta: dict | None, citations: list[dict], text: str,
                   process: list[str] | None = None, graph: str | None = None,
                   query: str | None = None) -> None:
@@ -483,13 +544,27 @@ def render_footer(meta: dict | None, citations: list[dict], text: str,
         # is on hover (title tooltip). Values are our own numbers (no user input),
         # so unsafe_allow_html is safe here.
         total = meta["tokens_in"] + meta["tokens_out"]
-        chips = (
-            f'<span class="chip">Input {meta["tokens_in"]:,} · '
-            f'Output {meta["tokens_out"]:,} · Total {total:,} tokens</span>'
-            f'<span class="chip">~${meta["cost_usd"]:.4f}</span>'
-            f'<span class="chip">{meta["method"]} · K{meta["k"]}</span>'
-            f'<span class="chip">{meta["model"]}</span>'
-        )
+        def chip(label, explanation):
+            return (f'<span class="chip" title="{escape(explanation, quote=True)}">'
+                    f'{escape(str(label))}</span>')
+        chips = chip(f'Input {meta["tokens_in"]:,} · Output {meta["tokens_out"]:,} · Total {total:,} tokens',
+                     "LLM API가 보고한 입력/출력 토큰 수입니다. 입력에는 질문과 검색 문맥이 포함됩니다.")
+        chips += chip(f'~${meta["cost_usd"]:.4f}',
+                      "코드의 공급자 가격표를 적용한 참고 추정치입니다. 라우터/무료 모델의 실제 청구액을 보장하지 않습니다.")
+        chips += chip(f'{meta["method"]} · K{meta["k"]}',
+                      "검색 방식과 검색 단계별 후보 문서 수(K)입니다.")
+        chips += chip(meta["model"], "응답에 기록된 실제 모델 ID입니다.")
+        if meta.get("provider"):
+            chips += chip(meta["provider"], "응답에 기록된 실제 추론 제공자입니다.")
+        if meta.get("llm_seconds") is not None:
+            chips += chip(f'LLM {meta["llm_seconds"]:.2f}s',
+                          "API 요청 왕복 시간의 합입니다. 검색/화면 렌더링 시간은 포함하지 않습니다.")
+        if meta.get("finish_reason"):
+            chips += chip(f'end: {meta["finish_reason"]}',
+                          "제공자가 반환한 종료 사유입니다. length는 토큰 한도에 도달했을 수 있습니다.")
+        if meta.get("fallback_used"):
+            chips += chip("free fallback used",
+                          "첫 응답 본문이 비어 있어 OpenRouter 무료 라우터에 한 번 재요청했습니다. 이 재요청도 무료 호출 한도에 포함됩니다.")
         st.markdown(f'<div class="meta-row">{chips}</div>', unsafe_allow_html=True)
     if not citations and _looks_like_refusal(text):
         # D3: calm out-of-scope card — only on a real refusal, never the loud yellow
@@ -514,6 +589,7 @@ def _render_result(res: dict, query: str | None) -> None:
         bits.append(f"💰 ~${m['cost_usd']:.4f}")
         st.markdown(" · ".join(bits))
     render_answer(res["text"], res.get("citations", []), query)
+    render_raw_answer(res["text"], m)
     render_footer(res.get("meta"), res.get("citations", []), res["text"],
                   res.get("process"), graph=res.get("graph"), query=query)
 
@@ -537,14 +613,41 @@ def run_single_shot(q: str, search_query: str, history: list) -> dict:
     hits = select_context(search_query, hits, embed_model)
     sel = sum(len(h.get("text", "")) for h in hits)
     steps.append(f"📉 Trimmed **{raw:,} → {sel:,} chars** · {len(hits)} passages · ≈{sel // 4:,} tokens")
-    resp = get_client().messages.create(
+    client = get_client()
+    request_messages = history + [{"role": "user",
+                                   "content": f"CONTEXT:\n{format_context(hits)}\n\nQUESTION:\n{q}"}]
+    started = time.perf_counter()
+    resp = client.messages.create(
         model=MODEL, max_tokens=MAX_TOKENS, system=SYSTEM_PROMPT,
-        messages=history + [{"role": "user",
-                             "content": f"CONTEXT:\n{format_context(hits)}\n\nQUESTION:\n{q}"}])
-    text = resp.content[0].text
-    meta = {"model": resp.model, "tokens_in": resp.usage.input_tokens,
-            "tokens_out": resp.usage.output_tokens,
-            "cost_usd": _cost_usd(resp.model, resp.usage.input_tokens, resp.usage.output_tokens),
+        messages=request_messages)
+    llm_seconds = time.perf_counter() - started
+    text = _response_text(resp)
+    models = [resp.model]
+    providers = [getattr(resp, "provider", None)] if getattr(resp, "provider", None) else []
+    finish_reasons = [getattr(resp, "finish_reason", None) or resp.stop_reason]
+    tin, tout = resp.usage.input_tokens, resp.usage.output_tokens
+    fallback_used = False
+    if not text.strip() and (fallback_model := _empty_answer_fallback_model()):
+        started = time.perf_counter()
+        retry = client.messages.create(model=fallback_model, max_tokens=MAX_TOKENS,
+                                       system=SYSTEM_PROMPT, messages=request_messages)
+        llm_seconds += time.perf_counter() - started
+        text = _response_text(retry)
+        models.append(retry.model)
+        if getattr(retry, "provider", None):
+            providers.append(retry.provider)
+        finish_reasons.append(getattr(retry, "finish_reason", None) or retry.stop_reason)
+        tin += retry.usage.input_tokens
+        tout += retry.usage.output_tokens
+        fallback_used = True
+    meta = {"model": ", ".join(dict.fromkeys(models)),
+            "provider": ", ".join(dict.fromkeys(providers)),
+            "finish_reason": ", ".join(dict.fromkeys(finish_reasons)),
+            "llm_seconds": llm_seconds, "calls": len(models),
+            "fallback_used": fallback_used,
+            "tokens_in": tin, "tokens_out": tout,
+            "cost_usd": sum(_cost_usd(resp_model, resp.usage.input_tokens, resp.usage.output_tokens)
+                             for resp_model, resp in zip(models, [resp] + ([retry] if fallback_used else []))),
             "method": "single-shot", "k": CHAMPION_K, "passages": len(hits)}
     return {"text": text, "meta": meta, "citations": _cited(text, hits),
             "process": steps, "graph": _pipeline_dot(found, len(hits), sel // 4)}
@@ -774,6 +877,7 @@ for m in st.session_state.messages:
             _render_compare(m["compare"], m.get("query"))
         else:
             render_answer(m["text"], m.get("citations", []), m.get("query"))
+            render_raw_answer(m["text"], m.get("meta"))
             render_footer(m.get("meta"), m.get("citations", []), m["text"],
                           m.get("process"), graph=m.get("graph"), query=m.get("query"))
 

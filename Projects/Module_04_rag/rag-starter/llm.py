@@ -159,6 +159,8 @@ class Message:
     content: list = field(default_factory=list)
     stop_reason: str = "end_turn"
     usage: Usage = field(default_factory=Usage)
+    provider: str | None = None
+    finish_reason: str | None = None
 
 
 # ── OpenAI ⇄ Anthropic translation ───────────────────────────────────────────
@@ -226,12 +228,15 @@ def _from_openai(resp, model):
                                    raw=raw))
     if not blocks:
         blocks.append(TextBlock(text=""))
-    stop = "tool_use" if choice.finish_reason == "tool_calls" else "end_turn"
+    stop = "tool_use" if choice.finish_reason == "tool_calls" else (
+        "max_tokens" if choice.finish_reason == "length" else "end_turn")
     u = getattr(resp, "usage", None)
     usage = Usage(getattr(u, "prompt_tokens", 0) or 0,
                   getattr(u, "completion_tokens", 0) or 0)
     return Message(model=getattr(resp, "model", model) or model,
-                   content=blocks, stop_reason=stop, usage=usage)
+                   content=blocks, stop_reason=stop, usage=usage,
+                   provider=getattr(resp, "provider", None),
+                   finish_reason=choice.finish_reason)
 
 
 class _OpenAIStream:
