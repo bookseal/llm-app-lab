@@ -37,6 +37,17 @@ Ask about 14 CFR, compare single-shot and agentic retrieval, and follow the cite
 
 **Live app:** <https://llm-app-lab.streamlit.app/>
 
+**Free to try: the host and model API currently both cost $0, but each has separate limits.**
+
+| Part | Current service | What “free” means |
+|---|---|---|
+| App hosting | Streamlit Community Cloud | The Streamlit app is hosted at no charge. The current workspace shows 2.7 GB per app; it can sleep after 12 hours without traffic. |
+| LLM inference | OpenRouter `openrouter/free` | OpenRouter routes each request to an eligible free model. The selected model/provider can change; free requests have shared rate limits and are not an uptime or response-quality guarantee. |
+
+As checked on **2026-12-17**, OpenRouter documents a free-model limit of **20 requests per minute and 50 per day** by default. Accounts that have purchased at least $10 in credits can get up to 1,000 free-model requests per day; the 20-per-minute limit still applies. Failed calls count toward the daily limit. These limits can change, so check the [current free-model terms](https://openrouter.ai/collections/free-models/). All visitors share this app's OpenRouter key and its request quota. One question runs both answer modes, and agentic search can make multiple model requests, so the number of questions supported is lower than the raw request limit.
+
+“Free” describes the current hosting and selected model route; it does **not** mean unlimited traffic. Streamlit hosting limits and OpenRouter API quotas are independent. The app uses the 2025 edition of 14 CFR and is an educational demo, not a live legal or flight-guidance service.
+
 This interactive app is hosted on **Streamlit Community Cloud**, separately from the course site and the Flask/React starter UI. It retrieves passages from the FAA corpus, then shows a single-shot answer beside an agentic answer that can search again to fill gaps. Both responses include regulation citations and links to official sources.
 
 The indexed corpus is the **2025 edition of 14 CFR**, not a live or continuously updated legal database. Treat the app as an educational RAG demo, not current legal or flight guidance. For current rules, check [eCFR Title 14](https://www.ecfr.gov/current/title-14) and relevant FAA notices.

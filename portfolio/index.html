@@ -75,6 +75,12 @@
     .bar { display: inline-block; height: .5rem; margin-right: .45rem; border-radius: 2px; background: var(--blue); vertical-align: middle; }
     .bar.short { background: var(--green); }
     .fine { color: var(--muted); font-size: .82rem; }
+    .demo-note { margin: 0 0 3.5rem; padding: 1.35rem 1.5rem; border: 1px solid #bfd7c9; border-radius: 8px; background: var(--green-soft); }
+    .demo-note > p { margin-bottom: .55rem; }
+    .demo-note .eyebrow { margin-bottom: .3rem; }
+    .demo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: .8rem 0; }
+    .demo-grid p { margin: 0; }
+    .demo-grid strong { display: block; color: var(--ink); }
     figure { margin: 0; }
     .shot { display: block; width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #ece5d6; }
     figcaption { margin-top: .75rem; color: var(--muted); font-size: .85rem; }
@@ -89,7 +95,7 @@
       .numbers { grid-template-columns: repeat(2, 1fr); }
       .number:nth-child(3) { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); }
       .number:nth-child(4) { border-top: 1px solid var(--line); }
-      .section-head, .two-col, .decision { grid-template-columns: 1fr; gap: 1rem; }
+      .section-head, .two-col, .decision, .demo-grid { grid-template-columns: 1fr; gap: 1rem; }
       .diagram { grid-template-columns: 1fr; }
       .step { min-height: 0; }
       .arrow { transform: rotate(90deg); justify-self: center; }
@@ -113,10 +119,21 @@
         <h1>Making aviation rules answerable.</h1>
         <p class="dek">A citation-grounded RAG system over roughly 1,297 pages of U.S. aviation regulations. The hard part was not adding a chatbot. It was choosing what to retrieve—and proving the trade-offs.</p>
         <div class="hero-actions">
+          <a class="button" href="https://llm-app-lab.streamlit.app/">Try the live FAA RAG demo ↗</a>
           <a class="button" href="#evaluation">See the evaluation</a>
           <a class="button secondary" href="https://github.com/bookseal/llm-app-lab/tree/main/Projects/Module_04_rag">Explore the code ↗</a>
         </div>
       </header>
+
+      <aside class="demo-note" aria-label="Live demo hosting, model API, and limits">
+        <p class="eyebrow">LIVE DEMO · CURRENTLY FREE</p>
+        <p><strong><a href="https://llm-app-lab.streamlit.app/">Open the interactive FAA RAG app ↗</a></strong></p>
+        <div class="demo-grid">
+          <p><span class="label">HOSTING</span><strong>Streamlit Community Cloud · $0</strong><span class="fine">The current workspace shows 2.7 GB per app; the host may sleep after 12 hours without traffic.</span></p>
+          <p><span class="label">LLM API</span><strong>OpenRouter <code>openrouter/free</code> · $0 model route</strong><span class="fine">It selects an eligible free model; the model and provider may change.</span></p>
+        </div>
+        <p class="fine">Hosting and inference are separate services. Free-model requests share a rate limit across visitors using the app key; free service does not mean unlimited or guaranteed availability. As checked on 2026-12-17, OpenRouter documents 20 requests/minute and 50/day by default; accounts that have purchased at least $10 in credits can receive up to 1,000/day, still at 20/minute. <a href="https://openrouter.ai/collections/free-models/">Check current limits ↗</a>. The corpus is the 2025 edition of 14 CFR, not a live legal database; for current rules, consult <a href="https://www.ecfr.gov/current/title-14">eCFR Title 14</a>.</p>
+      </aside>
 
       <div class="numbers" aria-label="Project results">
         <div class="number"><strong>45</strong><span>retrieval configurations compared</span></div>
@@ -146,8 +163,8 @@
           <p class="section-intro">A fixed character split can cut a regulation in the middle of a clause. This pipeline preserves each § section as a searchable unit, then narrows long sections to query-relevant windows before generation.</p>
         </div>
         <div class="two-col">
-          <article class="card"><span class="tag">INDEX ONCE</span><h3>Six PDFs → section-aware index</h3><p>Extract the 14 CFR corpus, split at § boundaries, attach Part and section metadata, and embed each section locally with <span class="mono">bge-large-en-v1.5</span>.</p></article>
-          <article class="card"><span class="tag">PER QUESTION</span><h3>Vector search → cited answer</h3><p>Retrieve the top five sections, re-rank smaller passages against the question within a context budget, then ask Claude to answer only from those passages and cite each factual claim.</p></article>
+          <article class="card"><span class="tag">RECORDED EXPERIMENT</span><h3>Six PDFs → section-aware index</h3><p>Extract the 14 CFR corpus, split at § boundaries, attach Part and section metadata, and embed each section locally with <span class="mono">bge-large-en-v1.5</span>. The hosted demo uses a smaller MiniLM index to fit its free runtime.</p></article>
+          <article class="card"><span class="tag">LIVE DEMO</span><h3>Search → cited answer</h3><p>The public app retrieves FAA passages, then compares single-shot and agentic answers. Its LLM requests use OpenRouter's free-model router, rather than the Claude model used in the recorded contest experiment.</p></article>
         </div>
       </section>
 
@@ -170,12 +187,12 @@
 
       <section aria-labelledby="choice-title">
         <div class="section-head">
-          <div><p class="label">04 / What did not ship</p><h2 id="choice-title">A smarter loop can cost too much.</h2></div>
-          <p class="section-intro">An agentic version could search again when the first retrieval left gaps. On a broad comparison question, the extra loop used substantially more tokens. The simpler single-shot path already answered the hard holdout questions, so that was the contest configuration.</p>
+          <div><p class="label">04 / The trade-off</p><h2 id="choice-title">A smarter loop can cost too much.</h2></div>
+          <p class="section-intro">An agentic version can search again when the first retrieval leaves gaps. On a broad comparison question, the extra loop used substantially more tokens. The simpler single-shot path was selected for the recorded contest configuration; the live demo exposes both modes so visitors can compare the trade-off.</p>
         </div>
         <div class="decision">
-          <div><p class="label">A deliberate trade-off</p><h3>One retrieval. A tighter budget.</h3></div>
-          <p><span class="mono">~2,256 tokens</span> for single-shot versus <span class="mono">15,954</span> for an agentic loop capped at three searches in the recorded comparison. More search steps can fill gaps, but they also resend conversation context and raise cost. The agentic path remains a documented experiment, not the shipped choice.</p>
+          <div><p class="label">Contest configuration</p><h3>One retrieval. A tighter budget.</h3></div>
+          <p><span class="mono">~2,256 tokens</span> for single-shot versus <span class="mono">15,954</span> for an agentic loop capped at three searches in the recorded comparison. More search steps can fill gaps, but they also resend conversation context and raise cost. The public demo runs the agentic path through free OpenRouter models, whose availability and output quality can vary.</p>
         </div>
       </section>
 

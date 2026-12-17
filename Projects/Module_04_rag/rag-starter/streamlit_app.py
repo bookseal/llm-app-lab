@@ -833,6 +833,47 @@ st.info(
 )
 st.caption("Displayed provider cost is an estimate from this app's rate table, not a bill; verify the active provider's current pricing.")
 
+# Make the public demo's hosting and inference costs explicit in the UI. Keep
+# the model wording conditional so a later provider change cannot still claim
+# that inference is free. Never display the API key or other secret values here.
+_is_openrouter_free = (
+    llm.PROVIDER == "openrouter"
+    and (llm.MODEL == "openrouter/free" or llm.MODEL.endswith(":free"))
+)
+with st.container(border=True):
+    st.markdown("### 💸 Free demo · shared limits")
+    _host_col, _llm_col = st.columns(2)
+    with _host_col:
+        st.markdown("**App hosting · $0**")
+        st.caption(
+            "Hosted on [Streamlit Community Cloud](https://docs.streamlit.io/deploy/streamlit-community-cloud). "
+            "This workspace currently shows a 2.7 GB per-app resource limit; "
+            "apps sleep after 12 hours without traffic."
+        )
+    with _llm_col:
+        if _is_openrouter_free:
+            st.markdown("**LLM inference · currently $0**")
+            st.caption(
+                f"This app uses OpenRouter's free-model route (`{llm.MODEL}`). "
+                "The model and provider may change between requests."
+            )
+        else:
+            st.markdown("**LLM inference · check current price**")
+            st.caption(
+                f"Current route: `{llm.PROVIDER}` / `{llm.MODEL}`. "
+                "Provider pricing and quotas may apply."
+            )
+    if _is_openrouter_free:
+        st.caption(
+            "OpenRouter's published free-model limit is currently 20 requests/minute "
+            "and 50/day by default; accounts that have purchased $10+ in credits can "
+            "get up to 1,000/day, still at 20/minute. Failed requests count. "
+            "All visitors share this app's key and quota. Each question runs both "
+            "answer modes, and agentic search can make several requests, so free "
+            "does not mean unlimited or guaranteed availability. "
+            "[Check OpenRouter's current limits](https://openrouter.ai/collections/free-models/)."
+        )
+
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
